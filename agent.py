@@ -8,8 +8,10 @@ import time
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
-LLM_API_KEY = os.environ.get("LLM_API_KEY") 
-LLM_URL = "https://api.deepseek.com/v1/chat/completions"
+
+# Configuração para o Groq (Gratuito)
+LLM_API_KEY = os.environ.get("GROQ_API_KEY") 
+LLM_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 def send_message(text):
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
@@ -45,11 +47,12 @@ def run_command(cmd):
 
 def ask_ai(prompt):
     if not LLM_API_KEY:
-        return "❌ Chave da IA (LLM_API_KEY) não encontrada no ambiente do GitHub."
+        return "❌ Chave da IA (GROQ_API_KEY) não encontrada no ambiente do GitHub."
     
     headers = {"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json"}
     data = {
-        "model": "deepseek-chat", 
+        # Modelo do Groq configurado aqui
+        "model": "llama-3.3-70b-versatile", 
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.1
     }
@@ -57,7 +60,7 @@ def ask_ai(prompt):
         send_message("🧠 Pensando...")
         response = requests.post(LLM_URL, headers=headers, json=data, timeout=60)
         
-        # Se a API der erro (saldo, chave inválida), avisa no telegram
+        # Se a API der erro (chave inválida, etc), avisa no telegram
         if response.status_code != 200:
             return f"❌ Erro na API ({response.status_code}):\n{response.text}"
             
