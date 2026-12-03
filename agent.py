@@ -52,7 +52,7 @@ def ask_ai(prompt):
     headers = {"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json"}
     data = {
         # Modelo do Groq configurado aqui
-        "model": "llama-3.3-70b-versatile", 
+        "model": "openai/gpt-oss-120b", 
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.1
     }
