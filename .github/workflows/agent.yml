@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       action_type:
-        description: 'Tipo de Ação (analyze_ipa, custom_command)'
+        description: 'Tipo de Ação (analyze_ipa, custom_command, ask_ai)'
         required: true
         default: 'custom_command'
       payload:
@@ -28,6 +28,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           ACTION_TYPE: ${{ github.event.inputs.action_type }}
           PAYLOAD: ${{ github.event.inputs.payload }}
         run: python3 agent.py
