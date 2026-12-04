@@ -45,7 +45,6 @@ def send_message(text):
     except Exception as e:
         print(f"Erro msg: {e}")
 
-# NOVA FUNÇÃO: Enviar arquivo pelo Telegram
 def send_document(file_path, caption=""):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendDocument"
     try:
@@ -104,34 +103,27 @@ def ask_ai(history):
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro."
 
-# --- FUNÇÃO: Tentar gerar o Dump.cs com Il2CppDumper ---
 def tentar_gerar_dump(extract_dir, file_name):
-    # Procura o global-metadata.dat (indica que o jogo é Unity IL2CPP)
     cmd_meta = f"find {extract_dir} -name 'global-metadata.dat' | head -n 1"
     meta_path = subprocess.run(cmd_meta, shell=True, capture_output=True, text=True).stdout.strip()
     
     if not meta_path:
         return None, "Não parece ser um jogo Unity IL2CPP (global-metadata.dat não encontrado)."
 
-    # Procura o binário principal
     cmd_bin = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
     bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
     
     if not bin_path:
-        # Se não achar pelo método padrão, pega o maior arquivo
         cmd_bin = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
         bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
 
     send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper (isso pode levar de 2 a 5 minutos)...")
 
-    # Prepara a pasta do Il2CppDumper
     if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
     
-    # Comando para rodar o Dumper
     cmd_dump = f"dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' -o dump_output"
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
-    # Verifica se o dump.cs foi gerado
     dump_file = "dump_output/dump.cs"
     if os.path.exists(dump_file):
         return dump_file, None
@@ -142,6 +134,11 @@ def processar_arquivo(file_id, file_name):
     try:
         url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
         res = requests.get(url_info).json()
+        
+        # NOVO: Verifica se o Telegram bloqueou o download (arquivo > 20MB)
+        if not res.get("ok") or "result" not in res:
+            return None, "❌ O Telegram não permite que bots baixem arquivos maiores que 20 MB.\n\nPor favor, hospede o arquivo no Google Drive/Dropbox e me envie o **link direto** no chat."
+            
         file_path = res["result"]["file_path"]
         url_download = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_path}"
         file_data = requests.get(url_download)
@@ -162,7 +159,6 @@ def processar_arquivo(file_id, file_name):
             except Exception as e:
                 return None, f"❌ Erro ao descompactar: {e}"
             
-            # Tenta gerar o Dump.cs primeiro
             dump_path, dump_error = tentar_gerar_dump(extract_dir, file_name)
             
             if dump_path:
@@ -173,9 +169,8 @@ def processar_arquivo(file_id, file_name):
                 shutil.rmtree(extract_dir)
                 shutil.rmtree("dump_output")
                 
-                return None, "Dump enviado." # Retorna None no conteúdo para não chamar a IA desnecessariamente
+                return None, "Dump enviado." 
             
-            # Se não for Unity ou o Dumper falhar, volta para o modo Strings
             send_message(f"⚠️ {dump_error}\n\nTentando análise por Strings...")
             
             cmd_strings_all = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
@@ -201,7 +196,7 @@ def main():
     global ARQUIVO_PENDENTE
     
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um arquivo `.ipa` para eu tentar gerar o Dump.cs ou analisar as strings.")
+    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um arquivo `.ipa` ou um link direto para eu tentar gerar o Dump.cs.")
     
     history = load_history()
     offset = None
@@ -234,8 +229,7 @@ def main():
                 send_message(f"📄 Recebi: `{file_name}`")
                 conteudo, erro = processar_arquivo(file_id, file_name)
                 
-                # Se o erro for "Dump enviado", apenas ignora e volta para o loop
-                if erro == "Dump enviado":
+                if erro == "Dump enviado.":
                     continue
                 
                 if erro:
