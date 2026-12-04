@@ -122,13 +122,14 @@ def tentar_gerar_dump(extract_dir, file_name):
 
     if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
     
-    # ALTERAÇÃO: Adicionado 'echo "" |' para enganar o "Press any key" do Dumper
-    cmd_dump = f"echo '' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output"
+    # Correção: Adicionando 'timeout 15' para matar o processo após 15s (caso trave no "Press any key")
+    # Adicionando 'echo " "' para tentar mandar um Enter.
+    cmd_dump = f"timeout 15 bash -c \"echo ' ' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output\""
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     dump_file = "dump_output/dump.cs"
     
-    # ALTERAÇÃO: Se o arquivo dump.cs existe, consideramos sucesso, mesmo que o programa tenha travado no final.
+    # Correção Crítica: Se o arquivo dump.cs foi criado, ignoramos o erro do "Press any key" e consideramos SUCESSO!
     if os.path.exists(dump_file):
         return dump_file, None
     else:
