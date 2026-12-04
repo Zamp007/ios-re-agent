@@ -122,10 +122,13 @@ def tentar_gerar_dump(extract_dir, file_name):
 
     if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
     
-    cmd_dump = f"dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output"
+    # ALTERAÇÃO: Adicionado 'echo "" |' para enganar o "Press any key" do Dumper
+    cmd_dump = f"echo '' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output"
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     dump_file = "dump_output/dump.cs"
+    
+    # ALTERAÇÃO: Se o arquivo dump.cs existe, consideramos sucesso, mesmo que o programa tenha travado no final.
     if os.path.exists(dump_file):
         return dump_file, None
     else:
@@ -192,7 +195,6 @@ def processar_arquivo(file_id, file_name):
     except Exception as e:
         return None, f"❌ Erro: {e}"
 
-# --- FUNÇÃO ATUALIZADA: Baixar arquivo a partir de um link com bypass do Google Drive ---
 def processar_link(url):
     try:
         send_message("🌐 Link detectado! Iniciando download...")
@@ -200,45 +202,32 @@ def processar_link(url):
         session = requests.Session()
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
         
-        # 1. Faz o primeiro pedido (pode vir a página de aviso do Google)
         res = session.get(url, headers=headers, stream=True, timeout=120)
         
-        # 2. Verifica se o Google enviou a página de aviso (HTML)
         content_type = res.headers.get("Content-Type", "")
         if "text/html" in content_type:
             send_message("⚠️ Google Drive pediu confirmação. Tentando burlar a página de aviso...")
-            
-            # Procura o token de confirmação no HTML da página
             html = res.text
             confirm_token = None
-            
-            # Padrão 1: Link com confirm=t
             match = re.search(r'confirm=([a-zA-Z0-9_\-]+)', html)
             if match: confirm_token = match.group(1)
-            
-            # Padrão 2: Input hidden com nome uuid
             if not confirm_token:
                 match = re.search(r'name="uuid" value="([a-zA-Z0-9_\-]+)"', html)
                 if match: confirm_token = match.group(1)
                 
             if confirm_token:
-                # Refaz o pedido adicionando o token na URL
                 url = f"{url}&confirm={confirm_token}"
                 res = session.get(url, headers=headers, stream=True, timeout=120)
-                
-                # Se ainda vier HTML, o Google bloqueou de vez
                 if "text/html" in res.headers.get("Content-Type", ""):
-                    return None, "❌ O Google Drive bloqueou o download automático. Tente criar um link direto usando outro serviço (como Dropbox ou um Release no GitHub)."
+                    return None, "❌ O Google Drive bloqueou o download automático. Tente usar o GitHub Releases."
             else:
                 return None, "❌ Não foi possível encontrar o botão de confirmação na página do Google Drive."
 
-        # 3. Salva o arquivo
         temp_filename = "temp_link_download.ipa"
         with open(temp_filename, 'wb') as f:
             for chunk in res.iter_content(chunk_size=8192):
                 f.write(chunk)
                 
-        # Confere se o arquivo é válido
         if os.path.getsize(temp_filename) < 10000:
             os.remove(temp_filename)
             return None, "❌ O arquivo baixado é muito pequeno (provavelmente um erro de página)."
@@ -253,7 +242,7 @@ def processar_link(url):
                 zip_ref.extractall(extract_dir)
         except Exception as e:
             os.remove(temp_filename)
-            return None, f"❌ Erro ao descompactar (o link não é um .ipa válido): {e}"
+            return None, f"❌ Erro ao descompactar: {e}"
             
         dump_path, dump_error = tentar_gerar_dump(extract_dir, "arquivo_do_link.ipa")
         
