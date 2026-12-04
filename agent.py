@@ -134,7 +134,6 @@ def tentar_gerar_dump(extract_dir, file_name):
         return None, "O Dumper não conseguiu gerar o arquivo dump.cs."
 
 def tentar_gerar_appdump(extract_dir, file_name):
-    # Procura o binário executável principal
     cmd_bin = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
     bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
     
@@ -143,15 +142,17 @@ def tentar_gerar_appdump(extract_dir, file_name):
 
     send_message("⚙️ App Nativo detectado! Iniciando Class-Dump (extração de headers)...")
     
-    # Roda o class-dump que foi compilado no agent.yml
     out_file = os.path.abspath("app_dump.h")
-    cmd_dump = f"./class-dump/class-dump '{bin_path}' > '{out_file}'"
+    
+    # Utilizando o classdump-dyld (Perl) configurado no agent.yml
+    # O -H gera arquivos .h separados em uma pasta, mas o -o gera um único arquivo de texto
+    cmd_dump = f"perl classdump-dyld/classdump-dyld -o '{out_file}' '{bin_path}'"
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     if os.path.exists(out_file) and os.path.getsize(out_file) > 0:
         return out_file, None
     else:
-        return None, f"Falha no Class-Dump. Ele pode estar protegido/criptografado.\nLog: {res_dump.stderr}"
+        return None, f"Falha no Class-Dump. O binário pode estar protegido/criptografado.\nLog: {res_dump.stderr}"
 
 def extrair_strings(extract_dir):
     send_message("🔤 Extraindo strings de todos os arquivos...")
@@ -191,7 +192,6 @@ def processar_arquivo(file_id, file_name, comando=""):
             except Exception as e:
                 return None, f"❌ Erro ao descompactar: {e}"
             
-            # Lógica de comandos
             if comando == "/appdump":
                 app_path, app_error = tentar_gerar_appdump(extract_dir, file_name)
                 if app_path:
@@ -224,8 +224,8 @@ def processar_arquivo(file_id, file_name, comando=""):
                 return None, "Arquivo enviado."
                 
             else:
-                # Padrão: tenta Game Dump, se falhar tenta App Dump, se falhar tenta Strings
-                dump_path, dump_error = tentar_gerar_dump(extract_dir, file_name)
+                # Padrão: Tenta Game Dump, depois App Dump, depois Strings
+                dump_path, _ = tentar_gerar_dump(extract_dir, file_name)
                 if dump_path:
                     send_document(dump_path, caption=f"Dump.cs (Jogo) gerado para {file_name}")
                     os.remove(dump_path)
@@ -234,7 +234,7 @@ def processar_arquivo(file_id, file_name, comando=""):
                     shutil.rmtree(extract_dir)
                     return None, "Arquivo enviado."
                 
-                app_path, app_error = tentar_gerar_appdump(extract_dir, file_name)
+                app_path, _ = tentar_gerar_appdump(extract_dir, file_name)
                 if app_path:
                     send_document(app_path, caption=f"Headers (App) gerados para {file_name}")
                     os.remove(app_path)
@@ -305,7 +305,6 @@ def processar_link(url, comando=""):
             os.remove(temp_filename)
             return None, f"❌ Erro ao descompactar: {e}"
             
-        # Lógica de comandos para link
         if comando == "/appdump":
             app_path, app_error = tentar_gerar_appdump(extract_dir, "arquivo_do_link.ipa")
             if app_path:
