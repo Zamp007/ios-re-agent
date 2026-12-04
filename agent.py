@@ -18,8 +18,6 @@ GROQ_KEYS = os.environ.get("GROQ_API_KEYS", "").split(",")
 GEMINI_KEYS = os.environ.get("GEMINI_API_KEYS", "").split(",")
 
 HISTORY_FILE = "historico.json"
-
-# Variável global para guardar o arquivo esperando uma instrução
 ARQUIVO_PENDENTE = None
 
 def limpar_mensagens_antigas():
@@ -52,8 +50,7 @@ def load_history():
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except:
-        # System prompt mais amigável para não assustar a IA
-        return [{"role": "system", "content": "Você é um assistente de programação e análise de código. Ajude o usuário de forma educada e técnica. O usuário é o dono dos arquivos que envia."}]
+        return [{"role": "system", "content": "Você é um assistente especialista em engenharia reversa e análise de código. Ajude o usuário de forma técnica. O usuário é o dono dos arquivos que envia."}]
 
 def save_history(history):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
@@ -72,7 +69,6 @@ def save_history(history):
 def ask_ai(history):
     context = history[-15:] 
     
-    # 1. Groq
     for idx, key in enumerate(GROQ_KEYS):
         key = key.strip()
         if not key: continue
@@ -81,10 +77,9 @@ def ask_ai(history):
             data = {"model": "openai/gpt-oss-120b", "messages": context, "temperature": 0.7}
             res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=data, timeout=60)
             if res.status_code == 200: return res.json()["choices"][0]["message"]["content"]
-            elif res.status_code == 429: print(f"Groq Chave {idx+1} esgotada (429)."); continue
+            elif res.status_code == 429: continue
         except Exception as e: print(f"Erro Groq: {e}")
 
-    # 2. Gemini 4 Hydrogen
     for idx, key in enumerate(GEMINI_KEYS):
         key = key.strip()
         if not key: continue
@@ -93,7 +88,7 @@ def ask_ai(history):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={key}"
             res = requests.post(url, headers={"Content-Type": "application/json"}, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
             if res.status_code == 200: return res.json()["candidates"][0]["content"]["parts"][0]["text"]
-            elif res.status_code == 429: print(f"Gemini Chave {idx+1} esgotada (429)."); continue
+            elif res.status_code == 429: continue
         except Exception as e: print(f"Erro Gemini: {e}")
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro."
@@ -109,7 +104,7 @@ def processar_arquivo(file_id, file_name):
         temp_filename = f"temp_{file_name}"
         
         if file_name.lower().endswith((".zip", ".ipa")):
-            send_message("📦 Extraindo binário do arquivo...")
+            send_message("📦 Extraindo arquivos do pacote...")
             with open(temp_filename, "wb") as f:
                 f.write(file_data.content)
                 
@@ -122,8 +117,15 @@ def processar_arquivo(file_id, file_name):
             except Exception as e:
                 return None, f"❌ Erro ao descompactar: {e}"
                 
+            # TENTATIVA 1: Procura executável na pasta .app
             cmd_find = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
             bin_path = subprocess.run(cmd_find, shell=True, capture_output=True, text=True).stdout.strip()
+            
+            if not bin_path:
+                # TENTATIVA 2: Pega o maior arquivo do pacote (geralmente o binário principal)
+                send_message("🔍 Binário padrão não encontrado. Tentando método alternativo...")
+                cmd_find = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
+                bin_path = subprocess.run(cmd_find, shell=True, capture_output=True, text=True).stdout.strip()
             
             if bin_path:
                 cmd_strings = f"strings '{bin_path}' | head -n 1000"
@@ -134,16 +136,16 @@ def processar_arquivo(file_id, file_name):
                 return strings_out, None
             else:
                 os.remove(temp_filename)
-                return None, f"Arquivo sem executável válido."
+                shutil.rmtree(extract_dir)
+                return None, "❌ Não foi possível encontrar nenhum arquivo válido para extrair strings."
                 
         else:
             try:
                 content = file_data.content.decode("utf-8")
-                if len(content) > 20000:
-                    content = content[:20000] + "\n\n...[Truncado]..."
+                if len(content) > 20000: content = content[:20000] + "\n...[Truncado]..."
                 return content, None
             except UnicodeDecodeError:
-                return None, f"Arquivo binário. Envie como .zip ou .ipa."
+                return None, "❌ Arquivo binário. Envie como .zip ou .ipa."
                 
     except Exception as e:
         return None, f"❌ Erro: {e}"
@@ -152,7 +154,7 @@ def main():
     global ARQUIVO_PENDENTE
     
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado (Nível 2)**\nEnvie um arquivo ou texto. Se enviar arquivo sem legenda, eu pergunto o que fazer!")
+    send_message("🤖 **Bot Iniciado (Nível 2)**\nEnvie arquivo ou texto. Se enviar arquivo sem legenda, eu pergunto o que fazer!")
     
     history = load_history()
     offset = None
@@ -160,7 +162,7 @@ def main():
     
     while True:
         if time.time() - start_time > 20700:
-            send_message("⚠️ Limite de tempo do GitHub atingido. Encerrando...")
+            send_message("⚠️ Limite de tempo atingido. Encerrando...")
             break
             
         updates = get_updates(offset)
@@ -168,19 +170,15 @@ def main():
         for update in updates.get("result", []):
             offset = update["update_id"] + 1
             message = update.get("message", {})
-            
             user_text = ""
             
-            # --- SE FOR TEXTO ---
             if "text" in message:
                 user_text = message["text"]
                 
-                # Se tem um arquivo pendente e o usuário mandou a instrução
                 if ARQUIVO_PENDENTE:
                     user_text = f"Instrução do usuário: {user_text}\n\nConteúdo do arquivo:\n{ARQUIVO_PENDENTE}"
-                    ARQUIVO_PENDENTE = None # Limpa a memória após usar
+                    ARQUIVO_PENDENTE = None
             
-            # --- SE FOR ARQUIVO ---
             elif "document" in message:
                 file_id = message["document"]["file_id"]
                 file_name = message["document"].get("file_name", "arquivo")
@@ -193,14 +191,12 @@ def main():
                     send_message(erro)
                     continue
                 
-                # Se o usuário mandou legenda junto com o arquivo
                 if legenda:
                     user_text = f"Instrução do usuário: {legenda}\n\nConteúdo do arquivo '{file_name}':\n{conteudo}"
                 else:
-                    # Se NÃO mandou legenda, guarda e pergunta
                     ARQUIVO_PENDENTE = conteudo
-                    send_message(f"✅ Arquivo `{file_name}` processado e guardado na memória!\n\n**O que você deseja fazer com ele?** (Ex: 'Procure falhas de segurança', 'Encontre as funções de rede', 'Resuma o código')")
-                    continue # Para o loop aqui e espera a resposta do usuário
+                    send_message(f"✅ Arquivo `{file_name}` processado e guardado!\n\n**O que você deseja fazer com ele?**")
+                    continue
             
             else:
                 continue
