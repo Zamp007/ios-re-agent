@@ -45,12 +45,23 @@ def send_message(text):
     except Exception as e:
         print(f"Erro msg: {e}")
 
+# NOVA FUNÇÃO: Enviar arquivo pelo Telegram
+def send_document(file_path, caption=""):
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendDocument"
+    try:
+        with open(file_path, 'rb') as f:
+            files = {'document': f}
+            data = {'chat_id': CHAT_ID, 'caption': caption}
+            requests.post(url, files=files, data=data, timeout=120)
+    except Exception as e:
+        send_message(f"❌ Erro ao enviar arquivo: {e}")
+
 def load_history():
     try:
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except:
-        return [{"role": "system", "content": "Você é um assistente especialista em engenharia reversa e análise de código. Ajude o usuário de forma técnica. O usuário é o dono dos arquivos que envia."}]
+        return [{"role": "system", "content": "Você é um assistente especialista em engenharia reversa e análise de código. Ajude o usuário de forma técnica."}]
 
 def save_history(history):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
@@ -93,6 +104,40 @@ def ask_ai(history):
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro."
 
+# --- FUNÇÃO: Tentar gerar o Dump.cs com Il2CppDumper ---
+def tentar_gerar_dump(extract_dir, file_name):
+    # Procura o global-metadata.dat (indica que o jogo é Unity IL2CPP)
+    cmd_meta = f"find {extract_dir} -name 'global-metadata.dat' | head -n 1"
+    meta_path = subprocess.run(cmd_meta, shell=True, capture_output=True, text=True).stdout.strip()
+    
+    if not meta_path:
+        return None, "Não parece ser um jogo Unity IL2CPP (global-metadata.dat não encontrado)."
+
+    # Procura o binário principal
+    cmd_bin = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
+    bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
+    
+    if not bin_path:
+        # Se não achar pelo método padrão, pega o maior arquivo
+        cmd_bin = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
+        bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
+
+    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper (isso pode levar de 2 a 5 minutos)...")
+
+    # Prepara a pasta do Il2CppDumper
+    if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
+    
+    # Comando para rodar o Dumper
+    cmd_dump = f"dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' -o dump_output"
+    res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
+    
+    # Verifica se o dump.cs foi gerado
+    dump_file = "dump_output/dump.cs"
+    if os.path.exists(dump_file):
+        return dump_file, None
+    else:
+        return None, f"Erro no Dumper. Log:\n{res_dump.stdout}\n{res_dump.stderr}"
+
 def processar_arquivo(file_id, file_name):
     try:
         url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
@@ -116,18 +161,29 @@ def processar_arquivo(file_id, file_name):
                     zip_ref.extractall(extract_dir)
             except Exception as e:
                 return None, f"❌ Erro ao descompactar: {e}"
+            
+            # Tenta gerar o Dump.cs primeiro
+            dump_path, dump_error = tentar_gerar_dump(extract_dir, file_name)
+            
+            if dump_path:
+                send_message("✅ Dump.cs gerado com sucesso! Enviando arquivo...")
+                send_document(dump_path, caption=f"Dump gerado para {file_name}")
                 
-            # ALTERAÇÃO: Extrai strings de TODOS os arquivos do pacote (até 3000 strings)
-            send_message("🔍 Extraindo strings de todos os arquivos (incluindo traduções)...")
+                os.remove(temp_filename)
+                shutil.rmtree(extract_dir)
+                shutil.rmtree("dump_output")
+                
+                return None, "Dump enviado." # Retorna None no conteúdo para não chamar a IA desnecessariamente
+            
+            # Se não for Unity ou o Dumper falhar, volta para o modo Strings
+            send_message(f"⚠️ {dump_error}\n\nTentando análise por Strings...")
+            
             cmd_strings_all = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
             strings_out = subprocess.run(cmd_strings_all, shell=True, capture_output=True, text=True).stdout
             
             os.remove(temp_filename)
             shutil.rmtree(extract_dir)
             
-            if not strings_out:
-                return None, "❌ Não foi possível extrair nenhuma string legível do pacote."
-                
             return strings_out, None
                 
         else:
@@ -145,7 +201,7 @@ def main():
     global ARQUIVO_PENDENTE
     
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado (Nível 2)**\nEnvie arquivo ou texto. Se enviar arquivo sem legenda, eu pergunto o que fazer!")
+    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um arquivo `.ipa` para eu tentar gerar o Dump.cs ou analisar as strings.")
     
     history = load_history()
     offset = None
@@ -177,6 +233,10 @@ def main():
                 
                 send_message(f"📄 Recebi: `{file_name}`")
                 conteudo, erro = processar_arquivo(file_id, file_name)
+                
+                # Se o erro for "Dump enviado", apenas ignora e volta para o loop
+                if erro == "Dump enviado":
+                    continue
                 
                 if erro:
                     send_message(erro)
