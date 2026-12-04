@@ -85,21 +85,29 @@ def ask_ai(history):
         except Exception as e:
             print(f"Erro Groq Chave {idx+1}: {e}")
 
-    # 2. Se o Groq falhar, tenta o Gemini
+    # 2. Se o Groq falhar, tenta o Gemini 4 Hydrogen
     for idx, key in enumerate(GEMINI_KEYS):
         key = key.strip()
         if not key: continue
         try:
             # Gemini usa um formato de histórico diferente
             prompt = "\n".join([f"{m['role']}: {m['content']}" for m in context])
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={key}"
+            
+            # ALTERAÇÃO AQUI: Modelo Gemini 4 Hydrogen
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={key}"
+            
             res = requests.post(url, headers={"Content-Type": "application/json"}, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
             
             if res.status_code == 200:
                 return res.json()["candidates"][0]["content"]["parts"][0]["text"]
             elif res.status_code == 429:
                 print(f"Gemini Chave {idx+1} esgotada (429). Pulando...")
+                # Opcional: avisar no telegram que a chave caiu
+                # send_message(f"⚠️ Gemini Chave {idx+1} esgotada. Tentando próxima...")
                 continue
+            else:
+                print(f"Erro Gemini ({res.status_code}): {res.text}")
+                
         except Exception as e:
             print(f"Erro Gemini Chave {idx+1}: {e}")
             
@@ -109,7 +117,7 @@ def main():
     # Limpa os comandos velhos do Telegram para não desligar sozinho
     limpar_mensagens_antigas()
 
-    send_message("🤖 **Bot Iniciado!**\nSistema de Pool ativado. Digite /sair para encerrar.")
+    send_message("🤖 **Bot Iniciado!**\nSistema de Pool ativado (Groq + Gemini 4). Digite /sair para encerrar.")
     
     history = load_history()
     offset = None
