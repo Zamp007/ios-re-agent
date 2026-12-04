@@ -14,10 +14,10 @@ jobs:
       - name: Instalar Dependências do Sistema
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils file unzip
+          sudo apt-get install -y binutils file unzip git make clang
           pip install requests
 
-      - name: Instalar .NET 6 (Necessário para o Il2CppDumper)
+      - name: Instalar .NET 6 (Para Il2CppDumper)
         uses: actions/setup-dotnet@v3
         with:
           dotnet-version: '6.0.x'
@@ -27,6 +27,13 @@ jobs:
           wget https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
           mkdir Il2CppDumper
           unzip Il2CppDumper-net6-v6.7.46.zip -d Il2CppDumper
+
+      - name: Baixar e Compilar Class-Dump
+        run: |
+          git clone https://github.com/nygard/class-dump.git
+          cd class-dump
+          make
+          # O binário final fica em class-dump/build/class-dump
 
       - name: Executar Bot
         env:
