@@ -9,13 +9,25 @@ import base64
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN") 
-REPO_NAME = "Zamp007/ios-re-agent" 
+REPO_NAME = "Zamp007/ios-re-agent" # Confira se o seu usuário/repo é esse mesmo
 
 # Lendo as chaves separadas por vírgula e transformando em listas
 GROQ_KEYS = os.environ.get("GROQ_API_KEYS", "").split(",")
 GEMINI_KEYS = os.environ.get("GEMINI_API_KEYS", "").split(",")
 
 HISTORY_FILE = "historico.json"
+
+def limpar_mensagens_antigas():
+    """Limpa o buffer do Telegram para o bot não ler comandos velhos (como /sair) e desligar sozinho."""
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates"
+    try:
+        res = requests.get(url, timeout=10).json()
+        if res.get("result"):
+            ultimo_id = res["result"][-1]["update_id"]
+            requests.get(f"{url}?offset={ultimo_id + 1}", timeout=10)
+            print("Mensagens antigas limpas.")
+    except Exception as e:
+        print(f"Erro ao limpar buffer: {e}")
 
 def get_updates(offset=None):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates"
@@ -53,13 +65,12 @@ def save_history(history):
     if sha: data["sha"] = sha
     requests.put(url, headers=headers, json=data)
 
-# --- O Cérebro com POOL DE CHAVES ---
 def ask_ai(history):
-    context = history[-15:] # Pega as últimas 15 mensagens
+    context = history[-15:] # Pega as últimas 15 mensagens para não estourar o limite de tokens
     
     # 1. Tenta o Groq com todas as chaves disponíveis
     for idx, key in enumerate(GROQ_KEYS):
-        key = key.strip() # Remove espaços acidentais
+        key = key.strip()
         if not key: continue
         try:
             headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -68,17 +79,18 @@ def ask_ai(history):
             
             if res.status_code == 200:
                 return res.json()["choices"][0]["message"]["content"]
-            elif res.status_code == 429: # Rate Limit (esgotou)
-                print(f"Groq Chave {idx+1} esgotada (429). Pulando para a próxima...")
-                continue # Vai para a próxima chave do loop
+            elif res.status_code == 429:
+                print(f"Groq Chave {idx+1} esgotada (429). Pulando...")
+                continue
         except Exception as e:
             print(f"Erro Groq Chave {idx+1}: {e}")
 
-    # 2. Se o Groq todo falhar, tenta o Gemini
+    # 2. Se o Groq falhar, tenta o Gemini
     for idx, key in enumerate(GEMINI_KEYS):
         key = key.strip()
         if not key: continue
         try:
+            # Gemini usa um formato de histórico diferente
             prompt = "\n".join([f"{m['role']}: {m['content']}" for m in context])
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={key}"
             res = requests.post(url, headers={"Content-Type": "application/json"}, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
@@ -86,42 +98,52 @@ def ask_ai(history):
             if res.status_code == 200:
                 return res.json()["candidates"][0]["content"]["parts"][0]["text"]
             elif res.status_code == 429:
-                print(f"Gemini Chave {idx+1} esgotada (429). Pulando para a próxima...")
+                print(f"Gemini Chave {idx+1} esgotada (429). Pulando...")
                 continue
         except Exception as e:
             print(f"Erro Gemini Chave {idx+1}: {e}")
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro. Tente novamente mais tarde."
 
-# --- Loop Principal ---
 def main():
+    # Limpa os comandos velhos do Telegram para não desligar sozinho
+    limpar_mensagens_antigas()
+
     send_message("🤖 **Bot Iniciado!**\nSistema de Pool ativado. Digite /sair para encerrar.")
+    
     history = load_history()
     offset = None
     start_time = time.time()
     
     while True:
+        # Limite de 5h45m para não dar timeout no GitHub
         if time.time() - start_time > 20700:
-            send_message("⚠️ Limite de tempo. Encerrando e salvando...")
+            send_message("⚠️ Limite de tempo do GitHub atingido. Encerrando e salvando...")
             break
             
         updates = get_updates(offset)
+        
         for update in updates.get("result", []):
             offset = update["update_id"] + 1
-            if "message" not in update or "text" not in update["message"]: continue
+            
+            if "message" not in update or "text" not in update["message"]:
+                continue
                 
             user_text = update["message"]["text"]
+            
             if user_text == "/sair":
-                send_message("💾 Salvando e encerrando. Até logo!")
+                send_message("💾 Salvando histórico e encerrando o bot. Até logo!")
                 save_history(history)
                 sys.exit(0)
                 
             send_message("🧠 Pensando...")
+            
             history.append({"role": "user", "content": user_text})
             ai_response = ask_ai(history)
             history.append({"role": "assistant", "content": ai_response})
+            
             send_message(ai_response)
-            save_history(history)
+            save_history(history) # Salva no GitHub a cada resposta
 
 if __name__ == "__main__":
     main()
