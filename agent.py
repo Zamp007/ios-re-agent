@@ -109,7 +109,7 @@ def tentar_gerar_dump(extract_dir, file_name):
     meta_path = subprocess.run(cmd_meta, shell=True, capture_output=True, text=True).stdout.strip()
     
     if not meta_path:
-        return None, "Não parece ser um jogo Unity IL2CPP (global-metadata.dat não encontrado)."
+        return None, "Não parece ser um jogo Unity IL2CPP."
 
     cmd_bin = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
     bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
@@ -118,22 +118,21 @@ def tentar_gerar_dump(extract_dir, file_name):
         cmd_bin = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
         bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
 
-    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper (isso pode levar de 2 a 5 minutos)...")
+    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper. Aguarde...")
 
     if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
     
-    # Correção: Adicionando 'timeout 15' para matar o processo após 15s (caso trave no "Press any key")
-    # Adicionando 'echo " "' para tentar mandar um Enter.
-    cmd_dump = f"timeout 15 bash -c \"echo ' ' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output\""
-    res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
+    # CORREÇÃO: Aumentado o timeout para 120 segundos e redirecionando a saída para evitar bloqueios
+    cmd_dump = f"timeout 120 bash -c \"echo ' ' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output > /dev/null 2>&1\""
+    subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     dump_file = "dump_output/dump.cs"
     
-    # Correção Crítica: Se o arquivo dump.cs foi criado, ignoramos o erro do "Press any key" e consideramos SUCESSO!
+    # Verifica se o arquivo foi gerado (mesmo que o comando timeout tenha matado o processo)
     if os.path.exists(dump_file):
         return dump_file, None
     else:
-        return None, f"Erro no Dumper. Log:\n{res_dump.stdout}\n{res_dump.stderr}"
+        return None, "O Dumper não conseguiu gerar o arquivo dump.cs."
 
 def processar_arquivo(file_id, file_name):
     try:
@@ -141,7 +140,7 @@ def processar_arquivo(file_id, file_name):
         res = requests.get(url_info).json()
         
         if not res.get("ok") or "result" not in res:
-            return None, "❌ O Telegram não permite que bots baixem arquivos maiores que 20 MB.\n\nPor favor, envie o **link direto** do arquivo no chat."
+            return None, "❌ O Telegram não permite baixar arquivos > 20 MB. Envie um link direto."
             
         file_path = res["result"]["file_path"]
         url_download = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_path}"
@@ -207,7 +206,7 @@ def processar_link(url):
         
         content_type = res.headers.get("Content-Type", "")
         if "text/html" in content_type:
-            send_message("⚠️ Google Drive pediu confirmação. Tentando burlar a página de aviso...")
+            send_message("⚠️ Google Drive pediu confirmação. Tentando burlar...")
             html = res.text
             confirm_token = None
             match = re.search(r'confirm=([a-zA-Z0-9_\-]+)', html)
@@ -220,9 +219,9 @@ def processar_link(url):
                 url = f"{url}&confirm={confirm_token}"
                 res = session.get(url, headers=headers, stream=True, timeout=120)
                 if "text/html" in res.headers.get("Content-Type", ""):
-                    return None, "❌ O Google Drive bloqueou o download automático. Tente usar o GitHub Releases."
+                    return None, "❌ O Google Drive bloqueou o download."
             else:
-                return None, "❌ Não foi possível encontrar o botão de confirmação na página do Google Drive."
+                return None, "❌ Não foi possível burlar o Google Drive."
 
         temp_filename = "temp_link_download.ipa"
         with open(temp_filename, 'wb') as f:
@@ -231,7 +230,7 @@ def processar_link(url):
                 
         if os.path.getsize(temp_filename) < 10000:
             os.remove(temp_filename)
-            return None, "❌ O arquivo baixado é muito pequeno (provavelmente um erro de página)."
+            return None, "❌ O arquivo baixado é muito pequeno."
             
         send_message("📦 Download concluído! Extraindo...")
         
@@ -271,7 +270,7 @@ def main():
     global ARQUIVO_PENDENTE
     
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um arquivo `.ipa`, um link direto ou texto para conversar.")
+    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um `.ipa` ou link direto.")
     
     history = load_history()
     offset = None
@@ -322,7 +321,7 @@ def main():
                     user_text = f"Instrução do usuário: {legenda}\n\nConteúdo do arquivo '{file_name}':\n{conteudo}"
                 else:
                     ARQUIVO_PENDENTE = conteudo
-                    send_message(f"✅ Arquivo `{file_name}` processado e guardado!\n\n**O que você deseja fazer com ele?**")
+                    send_message(f"✅ Arquivo `{file_name}` processado!\n\n**O que deseja fazer?**")
                     continue
             
             else:
