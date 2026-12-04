@@ -14,10 +14,10 @@ jobs:
       - name: Instalar Dependências do Sistema
         run: |
           sudo apt-get update
-          sudo apt-get install -y binutils file unzip git make clang
-          pip install requests
+          sudo apt-get install -y binutils file unzip
+          pip install requests dsdump
 
-      - name: Instalar .NET 6 (Para Il2CppDumper)
+      - name: Instalar .NET 6 (Necessário para o Il2CppDumper)
         uses: actions/setup-dotnet@v3
         with:
           dotnet-version: '6.0.x'
@@ -27,12 +27,6 @@ jobs:
           wget https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
           mkdir Il2CppDumper
           unzip Il2CppDumper-net6-v6.7.46.zip -d Il2CppDumper
-
-      - name: Baixar Class-Dump (Versão compatível com Linux)
-        run: |
-          # Usa o classdump-dyld do limneos, que é um script Perl compatível com Linux
-          git clone https://github.com/limneos/classdump-dyld.git
-          chmod +x classdump-dyld/classdump-dyld
 
       - name: Executar Bot
         env:
