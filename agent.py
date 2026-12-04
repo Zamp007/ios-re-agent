@@ -147,14 +147,29 @@ def tentar_gerar_appdump(extract_dir, file_name):
 
     send_message("⚙️ App Nativo detectado! Iniciando DSDump (geração de headers)...")
     
-    out_file = os.path.abspath("app_dump.h")
+    # Cria pasta de saída para o DSDump (ele gera vários arquivos .h)
+    out_dir = os.path.abspath("app_dump_output")
+    if os.path.exists(out_dir): shutil.rmtree(out_dir)
+    os.makedirs(out_dir)
     
-    # Usando o DSDump (Python), que não precisa compilar no Linux
-    cmd_dump = f"dsdump '{bin_path}' -o '{out_file}'"
+    # Executa o script Python do DSDump
+    # O -i é o input (binário), -o é o output (pasta)
+    cmd_dump = f"python3 dsdump/dsdump.py -i '{bin_path}' -o '{out_dir}'"
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
-    if os.path.exists(out_file) and os.path.getsize(out_file) > 0:
-        return out_file, None
+    # Verifica se algum arquivo .h foi gerado
+    files = os.listdir(out_dir)
+    if files:
+        # Se gerou vários arquivos, cria um zip para enviar tudo de uma vez
+        zip_path = os.path.abspath("app_dump_headers.zip")
+        with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
+            for file in files:
+                file_path = os.path.join(out_dir, file)
+                zipf.write(file_path, file)
+        
+        # Limpa a pasta temporária
+        shutil.rmtree(out_dir)
+        return zip_path, None
     else:
         return None, f"Falha no DSDump. O binário pode estar protegido/criptografado.\nLog: {res_dump.stderr}"
 
