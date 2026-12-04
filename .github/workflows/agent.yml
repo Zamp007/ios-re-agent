@@ -28,12 +28,11 @@ jobs:
           mkdir Il2CppDumper
           unzip Il2CppDumper-net6-v6.7.46.zip -d Il2CppDumper
 
-      - name: Baixar e Compilar Class-Dump
+      - name: Baixar Class-Dump (Versão compatível com Linux)
         run: |
-          git clone https://github.com/nygard/class-dump.git
-          cd class-dump
-          make
-          # O binário final fica em class-dump/build/class-dump
+          # Usa o classdump-dyld do limneos, que é um script Perl compatível com Linux
+          git clone https://github.com/limneos/classdump-dyld.git
+          chmod +x classdump-dyld/classdump-dyld
 
       - name: Executar Bot
         env:
