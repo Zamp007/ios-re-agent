@@ -9,23 +9,20 @@ import base64
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN") 
-REPO_NAME = "Zamp007/ios-re-agent" # Confira se o seu usuário/repo é esse mesmo
+REPO_NAME = "Zamp007/ios-re-agent" 
 
-# Lendo as chaves separadas por vírgula e transformando em listas
 GROQ_KEYS = os.environ.get("GROQ_API_KEYS", "").split(",")
 GEMINI_KEYS = os.environ.get("GEMINI_API_KEYS", "").split(",")
 
 HISTORY_FILE = "historico.json"
 
 def limpar_mensagens_antigas():
-    """Limpa o buffer do Telegram para o bot não ler comandos velhos (como /sair) e desligar sozinho."""
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates"
     try:
         res = requests.get(url, timeout=10).json()
         if res.get("result"):
             ultimo_id = res["result"][-1]["update_id"]
             requests.get(f"{url}?offset={ultimo_id + 1}", timeout=10)
-            print("Mensagens antigas limpas.")
     except Exception as e:
         print(f"Erro ao limpar buffer: {e}")
 
@@ -49,7 +46,7 @@ def load_history():
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except:
-        return [{"role": "system", "content": "Você é um assistente especialista em engenharia reversa e programação."}]
+        return [{"role": "system", "content": "Você é um assistente especialista em engenharia reversa e programação. Seja direto e técnico."}]
 
 def save_history(history):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
@@ -66,9 +63,9 @@ def save_history(history):
     requests.put(url, headers=headers, json=data)
 
 def ask_ai(history):
-    context = history[-15:] # Pega as últimas 15 mensagens para não estourar o limite de tokens
+    context = history[-15:] 
     
-    # 1. Tenta o Groq com todas as chaves disponíveis
+    # 1. Groq
     for idx, key in enumerate(GROQ_KEYS):
         key = key.strip()
         if not key: continue
@@ -76,82 +73,96 @@ def ask_ai(history):
             headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
             data = {"model": "openai/gpt-oss-120b", "messages": context, "temperature": 0.7}
             res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=data, timeout=60)
-            
-            if res.status_code == 200:
-                return res.json()["choices"][0]["message"]["content"]
-            elif res.status_code == 429:
-                print(f"Groq Chave {idx+1} esgotada (429). Pulando...")
-                continue
-        except Exception as e:
-            print(f"Erro Groq Chave {idx+1}: {e}")
+            if res.status_code == 200: return res.json()["choices"][0]["message"]["content"]
+            elif res.status_code == 429: print(f"Groq Chave {idx+1} esgotada (429)."); continue
+        except Exception as e: print(f"Erro Groq: {e}")
 
-    # 2. Se o Groq falhar, tenta o Gemini 4 Hydrogen
+    # 2. Gemini 4 Hydrogen
     for idx, key in enumerate(GEMINI_KEYS):
         key = key.strip()
         if not key: continue
         try:
-            # Gemini usa um formato de histórico diferente
             prompt = "\n".join([f"{m['role']}: {m['content']}" for m in context])
-            
-            # ALTERAÇÃO AQUI: Modelo Gemini 4 Hydrogen
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key={key}"
-            
             res = requests.post(url, headers={"Content-Type": "application/json"}, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=60)
+            if res.status_code == 200: return res.json()["candidates"][0]["content"]["parts"][0]["text"]
+            elif res.status_code == 429: print(f"Gemini Chave {idx+1} esgotada (429)."); continue
+        except Exception as e: print(f"Erro Gemini: {e}")
             
-            if res.status_code == 200:
-                return res.json()["candidates"][0]["content"]["parts"][0]["text"]
-            elif res.status_code == 429:
-                print(f"Gemini Chave {idx+1} esgotada (429). Pulando...")
-                # Opcional: avisar no telegram que a chave caiu
-                # send_message(f"⚠️ Gemini Chave {idx+1} esgotada. Tentando próxima...")
-                continue
-            else:
-                print(f"Erro Gemini ({res.status_code}): {res.text}")
-                
-        except Exception as e:
-            print(f"Erro Gemini Chave {idx+1}: {e}")
+    return "❌ Todas as chaves da API se esgotaram ou deram erro."
+
+# --- NOVA FUNÇÃO: Baixar e processar arquivos do Telegram ---
+def processar_arquivo(file_id, file_name):
+    try:
+        # 1. Pega o caminho do arquivo no servidor do Telegram
+        url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
+        res = requests.get(url_info).json()
+        file_path = res["result"]["file_path"]
+        
+        # 2. Baixa o arquivo
+        url_download = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_path}"
+        file_data = requests.get(url_download)
+        
+        # 3. Tenta ler como texto (para arquivos .py, .txt, .json, .md)
+        try:
+            content = file_data.content.decode("utf-8")
+            # Limita a 20.000 caracteres para não estourar o limite da IA
+            if len(content) > 20000:
+                content = content[:20000] + "\n\n...[Arquivo truncado por ser muito grande]..."
+            return f"Conteúdo do arquivo '{file_name}':\n\n```\n{content}\n```"
+        except UnicodeDecodeError:
+            return f"Recebi o arquivo '{file_name}', mas ele é binário (não é texto). Não consigo ler diretamente."
             
-    return "❌ Todas as chaves da API se esgotaram ou deram erro. Tente novamente mais tarde."
+    except Exception as e:
+        return f"❌ Erro ao processar arquivo: {e}"
 
 def main():
-    # Limpa os comandos velhos do Telegram para não desligar sozinho
     limpar_mensagens_antigas()
-
-    send_message("🤖 **Bot Iniciado!**\nSistema de Pool ativado (Groq + Gemini 4). Digite /sair para encerrar.")
+    send_message("🤖 **Bot Iniciado! (Nível 2)**\nAgora você pode enviar arquivos de texto/código para eu analisar. Digite /sair para encerrar.")
     
     history = load_history()
     offset = None
     start_time = time.time()
     
     while True:
-        # Limite de 5h45m para não dar timeout no GitHub
         if time.time() - start_time > 20700:
-            send_message("⚠️ Limite de tempo do GitHub atingido. Encerrando e salvando...")
+            send_message("⚠️ Limite de tempo do GitHub atingido. Encerrando...")
             break
             
         updates = get_updates(offset)
         
         for update in updates.get("result", []):
             offset = update["update_id"] + 1
+            message = update.get("message", {})
             
-            if "message" not in update or "text" not in update["message"]:
-                continue
+            # --- VERIFICA SE É TEXTO OU ARQUIVO ---
+            user_text = ""
+            if "text" in message:
+                user_text = message["text"]
+            elif "document" in message:
+                send_message("📄 Arquivo recebido! Baixando e preparando para a IA...")
+                file_id = message["document"]["file_id"]
+                file_name = message["document"].get("file_name", "arquivo_sem_nome")
                 
-            user_text = update["message"]["text"]
+                # Lê o arquivo e transforma em texto para mandar para a IA
+                file_content = processar_arquivo(file_id, file_name)
+                user_text = f"Analise este arquivo:\n{file_content}"
+            else:
+                continue # Ignora fotos, áudios, etc (por enquanto)
             
             if user_text == "/sair":
-                send_message("💾 Salvando histórico e encerrando o bot. Até logo!")
+                send_message("💾 Salvando histórico e encerrando. Até logo!")
                 save_history(history)
                 sys.exit(0)
                 
-            send_message("🧠 Pensando...")
+            send_message("🧠 Analisando...")
             
             history.append({"role": "user", "content": user_text})
             ai_response = ask_ai(history)
             history.append({"role": "assistant", "content": ai_response})
             
             send_message(ai_response)
-            save_history(history) # Salva no GitHub a cada resposta
+            save_history(history)
 
 if __name__ == "__main__":
     main()
