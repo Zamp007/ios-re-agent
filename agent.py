@@ -118,21 +118,27 @@ def tentar_gerar_dump(extract_dir, file_name):
         cmd_bin = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
         bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
 
-    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper. Aguarde...")
+    # Cria o diretório de saída e pega o caminho absoluto
+    out_dir = os.path.abspath("dump_output")
+    if not os.path.exists(out_dir): os.makedirs(out_dir)
 
-    if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
+    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper (Isso pode levar de 2 a 5 minutos)...")
+
+    # CORREÇÃO: Usando 'yes ""' para nunca travar pedindo tecla, e apontando para a pasta absoluta
+    cmd_dump = f"yes '' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' '{out_dir}'"
     
-    # CORREÇÃO: Aumentado o timeout para 120 segundos e redirecionando a saída para evitar bloqueios
-    cmd_dump = f"timeout 120 bash -c \"echo ' ' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output > /dev/null 2>&1\""
+    # Executa o comando
     subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
-    dump_file = "dump_output/dump.cs"
+    dump_file = os.path.join(out_dir, "dump.cs")
     
-    # Verifica se o arquivo foi gerado (mesmo que o comando timeout tenha matado o processo)
+    # Verifica se o arquivo foi gerado
     if os.path.exists(dump_file):
         return dump_file, None
     else:
-        return None, "O Dumper não conseguiu gerar o arquivo dump.cs."
+        # Tenta listar o que tem na pasta para debug caso falhe
+        files_in_dir = os.listdir(out_dir) if os.path.exists(out_dir) else []
+        return None, f"O Dumper não conseguiu gerar o arquivo dump.cs.\nArquivos na pasta: {files_in_dir}"
 
 def processar_arquivo(file_id, file_name):
     try:
