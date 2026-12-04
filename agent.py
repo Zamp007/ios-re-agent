@@ -135,9 +135,8 @@ def processar_arquivo(file_id, file_name):
         url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
         res = requests.get(url_info).json()
         
-        # NOVO: Verifica se o Telegram bloqueou o download (arquivo > 20MB)
         if not res.get("ok") or "result" not in res:
-            return None, "❌ O Telegram não permite que bots baixem arquivos maiores que 20 MB.\n\nPor favor, hospede o arquivo no Google Drive/Dropbox e me envie o **link direto** no chat."
+            return None, "❌ O Telegram não permite que bots baixem arquivos maiores que 20 MB.\n\nPor favor, envie o **link direto** do arquivo no chat."
             
         file_path = res["result"]["file_path"]
         url_download = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_path}"
@@ -192,11 +191,68 @@ def processar_arquivo(file_id, file_name):
     except Exception as e:
         return None, f"❌ Erro: {e}"
 
+# --- NOVA FUNÇÃO: Baixar arquivo a partir de um link de texto ---
+def processar_link(url):
+    try:
+        send_message("🌐 Link detectado! Baixando arquivo do servidor (pode demorar)...")
+        
+        # Finge ser um navegador para o Google Drive não bloquear
+        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+        res = requests.get(url, headers=headers, stream=True, timeout=120)
+        
+        # Verifica se é um arquivo válido
+        if "text/html" in res.headers.get("Content-Type", ""):
+            return None, "❌ O link parece ser uma página da web, não um arquivo de download direto."
+            
+        temp_filename = "temp_link_download.ipa"
+        with open(temp_filename, 'wb') as f:
+            for chunk in res.iter_content(chunk_size=8192):
+                f.write(chunk)
+                
+        # Confere se o arquivo realmente foi baixado
+        if os.path.getsize(temp_filename) < 1000:
+            os.remove(temp_filename)
+            return None, "❌ O arquivo baixado é muito pequeno (provavelmente um erro de página)."
+            
+        send_message("📦 Download concluído! Extraindo...")
+        
+        extract_dir = "temp_extracted_link"
+        if os.path.exists(extract_dir): shutil.rmtree(extract_dir)
+        
+        try:
+            with zipfile.ZipFile(temp_filename, 'r') as zip_ref:
+                zip_ref.extractall(extract_dir)
+        except Exception as e:
+            os.remove(temp_filename)
+            return None, f"❌ Erro ao descompactar (o link não é um .ipa válido): {e}"
+            
+        dump_path, dump_error = tentar_gerar_dump(extract_dir, "arquivo_do_link.ipa")
+        
+        if dump_path:
+            send_message("✅ Dump.cs gerado! Enviando arquivo...")
+            send_document(dump_path, caption="Dump gerado a partir do link")
+            
+            os.remove(temp_filename)
+            shutil.rmtree(extract_dir)
+            shutil.rmtree("dump_output")
+            return None, "Dump enviado."
+            
+        send_message(f"⚠️ {dump_error}\n\nTentando análise por Strings...")
+        cmd_strings_all = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
+        strings_out = subprocess.run(cmd_strings_all, shell=True, capture_output=True, text=True).stdout
+        
+        os.remove(temp_filename)
+        shutil.rmtree(extract_dir)
+        return strings_out, None
+        
+    except Exception as e:
+        return None, f"❌ Erro ao baixar do link: {e}"
+
 def main():
     global ARQUIVO_PENDENTE
     
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um arquivo `.ipa` ou um link direto para eu tentar gerar o Dump.cs.")
+    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um arquivo `.ipa`, um link direto ou texto para conversar.")
     
     history = load_history()
     offset = None
@@ -217,6 +273,18 @@ def main():
             if "text" in message:
                 user_text = message["text"]
                 
+                # Verifica se o texto é um link do Google Drive ou Dropbox
+                if "http" in user_text and (".ipa" in user_text or "drive.google" in user_text or "dropbox" in user_text):
+                    send_message("🔗 Processando link...")
+                    conteudo, erro = processar_link(user_text)
+                    
+                    if erro == "Dump enviado.": continue
+                    if erro: send_message(erro); continue
+                    
+                    ARQUIVO_PENDENTE = conteudo
+                    send_message("✅ Arquivo do link processado!\n\n**O que você deseja fazer com ele?**")
+                    continue
+                
                 if ARQUIVO_PENDENTE:
                     user_text = f"Instrução do usuário: {user_text}\n\nConteúdo do arquivo:\n{ARQUIVO_PENDENTE}"
                     ARQUIVO_PENDENTE = None
@@ -229,12 +297,8 @@ def main():
                 send_message(f"📄 Recebi: `{file_name}`")
                 conteudo, erro = processar_arquivo(file_id, file_name)
                 
-                if erro == "Dump enviado.":
-                    continue
-                
-                if erro:
-                    send_message(erro)
-                    continue
+                if erro == "Dump enviado.": continue
+                if erro: send_message(erro); continue
                 
                 if legenda:
                     user_text = f"Instrução do usuário: {legenda}\n\nConteúdo do arquivo '{file_name}':\n{conteudo}"
