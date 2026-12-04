@@ -19,6 +19,9 @@ GEMINI_KEYS = os.environ.get("GEMINI_API_KEYS", "").split(",")
 
 HISTORY_FILE = "historico.json"
 
+# Variável global para guardar o arquivo esperando uma instrução
+ARQUIVO_PENDENTE = None
+
 def limpar_mensagens_antigas():
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates"
     try:
@@ -49,7 +52,8 @@ def load_history():
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except:
-        return [{"role": "system", "content": "Você é um assistente especialista em engenharia reversa e programação. Seja direto e técnico."}]
+        # System prompt mais amigável para não assustar a IA
+        return [{"role": "system", "content": "Você é um assistente de programação e análise de código. Ajude o usuário de forma educada e técnica. O usuário é o dono dos arquivos que envia."}]
 
 def save_history(history):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
@@ -94,10 +98,8 @@ def ask_ai(history):
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro."
 
-# --- FUNÇÃO: Baixar, descompactar e extrair strings de IPAs/ZIPs ---
 def processar_arquivo(file_id, file_name):
     try:
-        # 1. Baixa o arquivo do Telegram
         url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
         res = requests.get(url_info).json()
         file_path = res["result"]["file_path"]
@@ -106,10 +108,8 @@ def processar_arquivo(file_id, file_name):
 
         temp_filename = f"temp_{file_name}"
         
-        # 2. Verifica se é ZIP ou IPA
         if file_name.lower().endswith((".zip", ".ipa")):
-            send_message("📦 Arquivo compactado detectado! Extraindo binário...")
-            
+            send_message("📦 Extraindo binário do arquivo...")
             with open(temp_filename, "wb") as f:
                 f.write(file_data.content)
                 
@@ -120,42 +120,39 @@ def processar_arquivo(file_id, file_name):
                 with zipfile.ZipFile(temp_filename, 'r') as zip_ref:
                     zip_ref.extractall(extract_dir)
             except Exception as e:
-                return f"❌ Erro ao descompactar o arquivo: {e}"
+                return None, f"❌ Erro ao descompactar: {e}"
                 
-            # Procura o executável principal
             cmd_find = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
             bin_path = subprocess.run(cmd_find, shell=True, capture_output=True, text=True).stdout.strip()
             
             if bin_path:
-                send_message(f"🔍 Binário encontrado. Extraindo as primeiras 1000 strings...")
                 cmd_strings = f"strings '{bin_path}' | head -n 1000"
                 strings_out = subprocess.run(cmd_strings, shell=True, capture_output=True, text=True).stdout
                 
-                # Limpa os temporários
                 os.remove(temp_filename)
                 shutil.rmtree(extract_dir)
-                
-                return f"Strings extraídas do binário principal do arquivo '{file_name}':\n\n{strings_out}"
+                return strings_out, None
             else:
                 os.remove(temp_filename)
-                return f"Recebi o arquivo '{file_name}', mas não encontrei um executável principal válido dentro."
+                return None, f"Arquivo sem executável válido."
                 
-        # 3. Arquivos de texto normais (.py, .txt, .json)
         else:
             try:
                 content = file_data.content.decode("utf-8")
                 if len(content) > 20000:
-                    content = content[:20000] + "\n\n...[Arquivo truncado]..."
-                return f"Conteúdo do arquivo '{file_name}':\n\n```\n{content}\n```"
+                    content = content[:20000] + "\n\n...[Truncado]..."
+                return content, None
             except UnicodeDecodeError:
-                return f"Recebi o arquivo '{file_name}', mas ele é binário (não é texto). Envie como .zip ou .ipa para eu extrair as strings."
+                return None, f"Arquivo binário. Envie como .zip ou .ipa."
                 
     except Exception as e:
-        return f"❌ Erro geral ao processar arquivo: {e}"
+        return None, f"❌ Erro: {e}"
 
 def main():
+    global ARQUIVO_PENDENTE
+    
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado! (Nível 2)**\nEnvie textos, códigos ou arquivos `.ipa`/`.zip` para análise. Digite /sair para encerrar.")
+    send_message("🤖 **Bot Iniciado (Nível 2)**\nEnvie um arquivo ou texto. Se enviar arquivo sem legenda, eu pergunto o que fazer!")
     
     history = load_history()
     offset = None
@@ -172,30 +169,41 @@ def main():
             offset = update["update_id"] + 1
             message = update.get("message", {})
             
-            # --- VERIFICA SE É TEXTO OU ARQUIVO (COM OU SEM LEGENDA) ---
             user_text = ""
             
-            # Caso 1: Apenas texto
+            # --- SE FOR TEXTO ---
             if "text" in message:
                 user_text = message["text"]
+                
+                # Se tem um arquivo pendente e o usuário mandou a instrução
+                if ARQUIVO_PENDENTE:
+                    user_text = f"Instrução do usuário: {user_text}\n\nConteúdo do arquivo:\n{ARQUIVO_PENDENTE}"
+                    ARQUIVO_PENDENTE = None # Limpa a memória após usar
             
-            # Caso 2: Arquivo (documento)
+            # --- SE FOR ARQUIVO ---
             elif "document" in message:
                 file_id = message["document"]["file_id"]
-                file_name = message["document"].get("file_name", "arquivo_sem_nome")
+                file_name = message["document"].get("file_name", "arquivo")
+                legenda = message.get("caption", "").strip()
                 
-                # Captura a legenda que você digitou junto com o arquivo
-                legenda = message.get("caption", "Analise este arquivo.")
+                send_message(f"📄 Recebi: `{file_name}`")
+                conteudo, erro = processar_arquivo(file_id, file_name)
                 
-                send_message(f"📄 Arquivo recebido: `{file_name}`\nLendo conteúdo...")
+                if erro:
+                    send_message(erro)
+                    continue
                 
-                file_content = processar_arquivo(file_id, file_name)
-                
-                # Junta a legenda e o conteúdo do arquivo
-                user_text = f"Pedido do usuário: {legenda}\n\n{file_content}"
+                # Se o usuário mandou legenda junto com o arquivo
+                if legenda:
+                    user_text = f"Instrução do usuário: {legenda}\n\nConteúdo do arquivo '{file_name}':\n{conteudo}"
+                else:
+                    # Se NÃO mandou legenda, guarda e pergunta
+                    ARQUIVO_PENDENTE = conteudo
+                    send_message(f"✅ Arquivo `{file_name}` processado e guardado na memória!\n\n**O que você deseja fazer com ele?** (Ex: 'Procure falhas de segurança', 'Encontre as funções de rede', 'Resuma o código')")
+                    continue # Para o loop aqui e espera a resposta do usuário
             
             else:
-                continue # Ignora fotos, áudios, etc.
+                continue
             
             if user_text == "/sair":
                 send_message("💾 Salvando histórico e encerrando. Até logo!")
