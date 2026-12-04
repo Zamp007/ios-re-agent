@@ -134,25 +134,29 @@ def tentar_gerar_dump(extract_dir, file_name):
         return None, "O Dumper não conseguiu gerar o arquivo dump.cs."
 
 def tentar_gerar_appdump(extract_dir, file_name):
+    # Procura o binário executável principal (ignora frameworks)
     cmd_bin = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
     bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
     
     if not bin_path:
+        cmd_bin = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
+        bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
+
+    if not bin_path:
         return None, "Não foi possível encontrar o binário principal do aplicativo."
 
-    send_message("⚙️ App Nativo detectado! Iniciando Class-Dump (extração de headers)...")
+    send_message("⚙️ App Nativo detectado! Iniciando DSDump (geração de headers)...")
     
     out_file = os.path.abspath("app_dump.h")
     
-    # Utilizando o classdump-dyld (Perl) configurado no agent.yml
-    # O -H gera arquivos .h separados em uma pasta, mas o -o gera um único arquivo de texto
-    cmd_dump = f"perl classdump-dyld/classdump-dyld -o '{out_file}' '{bin_path}'"
+    # Usando o DSDump (Python), que não precisa compilar no Linux
+    cmd_dump = f"dsdump '{bin_path}' -o '{out_file}'"
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     if os.path.exists(out_file) and os.path.getsize(out_file) > 0:
         return out_file, None
     else:
-        return None, f"Falha no Class-Dump. O binário pode estar protegido/criptografado.\nLog: {res_dump.stderr}"
+        return None, f"Falha no DSDump. O binário pode estar protegido/criptografado.\nLog: {res_dump.stderr}"
 
 def extrair_strings(extract_dir):
     send_message("🔤 Extraindo strings de todos os arquivos...")
@@ -195,7 +199,7 @@ def processar_arquivo(file_id, file_name, comando=""):
             if comando == "/appdump":
                 app_path, app_error = tentar_gerar_appdump(extract_dir, file_name)
                 if app_path:
-                    send_document(app_path, caption=f"Headers (Class-Dump) gerados para {file_name}")
+                    send_document(app_path, caption=f"Headers (DSDump) gerados para {file_name}")
                     os.remove(app_path)
                     os.remove(temp_filename)
                     shutil.rmtree(extract_dir)
@@ -342,7 +346,7 @@ def configurar_comandos_telegram():
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/setMyCommands"
     comandos = [
         {"command": "gamedump", "description": "Gera o dump.cs de um jogo Unity (envie o link ou .ipa)"},
-        {"command": "appdump", "description": "Gera os headers (class-dump) de um app nativo"},
+        {"command": "appdump", "description": "Gera os headers (DSDump) de um app nativo"},
         {"command": "ipastring", "description": "Busca rápida por strings (envie o link ou .ipa)"},
         {"command": "sair", "description": "Salva o histórico e desliga o bot"}
     ]
