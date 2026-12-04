@@ -11,11 +11,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v3
 
-      - name: Instalar Dependências
+      - name: Instalar Dependências do Sistema
         run: |
           sudo apt-get update
           sudo apt-get install -y binutils file unzip
           pip install requests
+
+      - name: Instalar .NET 6 (Necessário para o Il2CppDumper)
+        uses: actions/setup-dotnet@v3
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Baixar e Extrair Il2CppDumper
+        run: |
+          wget https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
+          mkdir Il2CppDumper
+          unzip Il2CppDumper-net6-v6.7.46.zip -d Il2CppDumper
 
       - name: Executar Bot
         env:
