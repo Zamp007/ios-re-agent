@@ -5,6 +5,9 @@ import requests
 import json
 import time
 import base64
+import zipfile
+import subprocess
+import shutil
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
@@ -91,34 +94,70 @@ def ask_ai(history):
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro."
 
-# --- NOVA FUNÇÃO: Baixar e processar arquivos do Telegram ---
+# --- FUNÇÃO ATUALIZADA: Baixar, descompactar e extrair strings de IPAs/ZIPs ---
 def processar_arquivo(file_id, file_name):
     try:
-        # 1. Pega o caminho do arquivo no servidor do Telegram
+        # 1. Baixa o arquivo do Telegram
         url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
         res = requests.get(url_info).json()
         file_path = res["result"]["file_path"]
-        
-        # 2. Baixa o arquivo
         url_download = f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{file_path}"
         file_data = requests.get(url_download)
+
+        temp_filename = f"temp_{file_name}"
         
-        # 3. Tenta ler como texto (para arquivos .py, .txt, .json, .md)
-        try:
-            content = file_data.content.decode("utf-8")
-            # Limita a 20.000 caracteres para não estourar o limite da IA
-            if len(content) > 20000:
-                content = content[:20000] + "\n\n...[Arquivo truncado por ser muito grande]..."
-            return f"Conteúdo do arquivo '{file_name}':\n\n```\n{content}\n```"
-        except UnicodeDecodeError:
-            return f"Recebi o arquivo '{file_name}', mas ele é binário (não é texto). Não consigo ler diretamente."
+        # 2. Verifica se é ZIP ou IPA (que são a mesma coisa)
+        if file_name.lower().endswith((".zip", ".ipa")):
+            send_message("📦 Arquivo compactado detectado! Extraindo binário...")
             
+            with open(temp_filename, "wb") as f:
+                f.write(file_data.content)
+                
+            extract_dir = "temp_extracted"
+            # Limpa a pasta caso já exista de um teste anterior
+            if os.path.exists(extract_dir): shutil.rmtree(extract_dir)
+                
+            try:
+                with zipfile.ZipFile(temp_filename, 'r') as zip_ref:
+                    zip_ref.extractall(extract_dir)
+            except Exception as e:
+                return f"❌ Erro ao descompactar o arquivo: {e}"
+                
+            # Procura o executável principal (ignora frameworks)
+            cmd_find = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
+            bin_path = subprocess.run(cmd_find, shell=True, capture_output=True, text=True).stdout.strip()
+            
+            if bin_path:
+                send_message(f"🔍 Binário encontrado. Extraindo as primeiras 1000 strings...")
+                # Pega as primeiras 1000 strings
+                cmd_strings = f"strings '{bin_path}' | head -n 1000"
+                strings_out = subprocess.run(cmd_strings, shell=True, capture_output=True, text=True).stdout
+                
+                # Limpa os arquivos temporários para não lotar o disco
+                os.remove(temp_filename)
+                shutil.rmtree(extract_dir)
+                
+                return f"Strings extraídas do binário principal do arquivo '{file_name}'. Analise em busca de classes, URLs, funções e lógicas de jogo:\n\n{strings_out}"
+            else:
+                os.remove(temp_filename)
+                return f"Recebi o arquivo '{file_name}', mas não encontrei um executável principal válido dentro."
+                
+        # 3. Se for arquivo de texto normal (.py, .txt, .json)
+        else:
+            try:
+                content = file_data.content.decode("utf-8")
+                if len(content) > 20000:
+                    content = content[:20000] + "\n\n...[Arquivo truncado por ser muito grande]..."
+                return f"Conteúdo do arquivo '{file_name}':\n\n```\n{content}\n```"
+            except UnicodeDecodeError:
+                return f"Recebi o arquivo '{file_name}', mas ele é binário (não é texto). Envie como .zip ou .ipa para eu extrair as strings."
+                
     except Exception as e:
-        return f"❌ Erro ao processar arquivo: {e}"
+        return f"❌ Erro geral ao processar arquivo: {e}"
 
 def main():
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado! (Nível 2)**\nAgora você pode enviar arquivos de texto/código para eu analisar. Digite /sair para encerrar.")
+    send_message("🤖 **Bot Iniciado! (Nível 2)**\nEnvie textos, códigos ou arquivos `.ipa`/`.zip` para análise. Digite /sair para encerrar.")
     
     history = load_history()
     offset = None
@@ -135,20 +174,18 @@ def main():
             offset = update["update_id"] + 1
             message = update.get("message", {})
             
-            # --- VERIFICA SE É TEXTO OU ARQUIVO ---
             user_text = ""
             if "text" in message:
                 user_text = message["text"]
             elif "document" in message:
-                send_message("📄 Arquivo recebido! Baixando e preparando para a IA...")
+                send_message("📄 Arquivo recebido! Baixando...")
                 file_id = message["document"]["file_id"]
                 file_name = message["document"].get("file_name", "arquivo_sem_nome")
                 
-                # Lê o arquivo e transforma em texto para mandar para a IA
                 file_content = processar_arquivo(file_id, file_name)
-                user_text = f"Analise este arquivo:\n{file_content}"
+                user_text = f"Analise o seguinte conteúdo extraído:\n{file_content}"
             else:
-                continue # Ignora fotos, áudios, etc (por enquanto)
+                continue
             
             if user_text == "/sair":
                 send_message("💾 Salvando histórico e encerrando. Até logo!")
