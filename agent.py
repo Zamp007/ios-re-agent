@@ -117,27 +117,18 @@ def processar_arquivo(file_id, file_name):
             except Exception as e:
                 return None, f"❌ Erro ao descompactar: {e}"
                 
-            # TENTATIVA 1: Procura executável na pasta .app
-            cmd_find = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
-            bin_path = subprocess.run(cmd_find, shell=True, capture_output=True, text=True).stdout.strip()
+            # ALTERAÇÃO: Extrai strings de TODOS os arquivos do pacote (até 3000 strings)
+            send_message("🔍 Extraindo strings de todos os arquivos (incluindo traduções)...")
+            cmd_strings_all = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
+            strings_out = subprocess.run(cmd_strings_all, shell=True, capture_output=True, text=True).stdout
             
-            if not bin_path:
-                # TENTATIVA 2: Pega o maior arquivo do pacote (geralmente o binário principal)
-                send_message("🔍 Binário padrão não encontrado. Tentando método alternativo...")
-                cmd_find = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
-                bin_path = subprocess.run(cmd_find, shell=True, capture_output=True, text=True).stdout.strip()
+            os.remove(temp_filename)
+            shutil.rmtree(extract_dir)
             
-            if bin_path:
-                cmd_strings = f"strings '{bin_path}' | head -n 1000"
-                strings_out = subprocess.run(cmd_strings, shell=True, capture_output=True, text=True).stdout
+            if not strings_out:
+                return None, "❌ Não foi possível extrair nenhuma string legível do pacote."
                 
-                os.remove(temp_filename)
-                shutil.rmtree(extract_dir)
-                return strings_out, None
-            else:
-                os.remove(temp_filename)
-                shutil.rmtree(extract_dir)
-                return None, "❌ Não foi possível encontrar nenhum arquivo válido para extrair strings."
+            return strings_out, None
                 
         else:
             try:
