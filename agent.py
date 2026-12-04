@@ -4,14 +4,13 @@ import sys
 import requests
 import subprocess
 import json
-import time
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
-# Configuração para o Groq (Gratuito)
-LLM_API_KEY = os.environ.get("GROQ_API_KEY") 
-LLM_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Chaves de API
+GROQ_KEY = os.environ.get("GROQ_API_KEY")
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY")
 
 def send_message(text):
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
@@ -45,28 +44,42 @@ def run_command(cmd):
     except subprocess.CalledProcessError as e:
         return f"Erro:\n{e.stderr}"
 
+# O Cérebro Híbrido (Groq + Gemini Fallback)
 def ask_ai(prompt):
-    if not LLM_API_KEY:
-        return "❌ Chave da IA (GROQ_API_KEY) não encontrada no ambiente do GitHub."
+    send_message("🧠 Consultando IA (Sistema de Fallback)...")
     
-    headers = {"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json"}
-    data = {
-        # Modelo do Groq configurado aqui
-        "model": "openai/gpt-oss-120b", 
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.1
-    }
-    try:
-        send_message("🧠 Pensando...")
-        response = requests.post(LLM_URL, headers=headers, json=data, timeout=60)
-        
-        # Se a API der erro (chave inválida, etc), avisa no telegram
-        if response.status_code != 200:
-            return f"❌ Erro na API ({response.status_code}):\n{response.text}"
-            
-        return response.json()["choices"][0]["message"]["content"]
-    except Exception as e:
-        return f"❌ Falha na conexão com a IA: {e}"
+    # Tentativa 1: Groq (Rápido)
+    if GROQ_KEY:
+        try:
+            headers = {"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"}
+            data = {
+                "model": "openai/gpt-oss-120b", 
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.1
+            }
+            res = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=data, timeout=60)
+            if res.status_code == 200:
+                return res.json()["choices"][0]["message"]["content"]
+            else:
+                print(f"Groq falhou ({res.status_code}). Tentando Gemini...")
+        except Exception as e:
+            print(f"Erro no Groq: {e}")
+
+    # Tentativa 2: Google Gemini (Plano B)
+    if GEMINI_KEY:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_KEY}"
+            headers = {"Content-Type": "application/json"}
+            data = {"contents": [{"parts": [{"text": prompt}]}]}
+            res = requests.post(url, headers=headers, json=data, timeout=60)
+            if res.status_code == 200:
+                return res.json()["candidates"][0]["content"]["parts"][0]["text"]
+            else:
+                return f"❌ Erro no Gemini ({res.status_code}): {res.text}"
+        except Exception as e:
+            return f"❌ Falha na conexão com Gemini: {e}"
+
+    return "❌ Nenhuma chave de IA (Groq ou Gemini) configurada corretamente."
 
 def main():
     action = os.environ.get("ACTION_TYPE")
@@ -86,7 +99,7 @@ def main():
         send_message("📦 Extraindo (unzip)...")
         run_command("unzip -q target.ipa -d extracted/")
         
-        # Procura o executável principal dentro da pasta .app (ignora frameworks)
+        # Pega o binário executável principal do jogo
         bin_path = run_command("find extracted/Payload -type f -perm /111 -path '*.app/*' | head -n 1").strip()
         
         if not bin_path:
@@ -95,11 +108,10 @@ def main():
             
         send_message(f"🔍 Binário: `{bin_path}`")
         
-        send_message("🔤 Extraindo strings (pode demorar)...")
-        # Pega 1500 strings para a IA ter mais contexto
-        strings_out = run_command(f"strings '{bin_path}' | head -n 1500")
+        send_message("🔤 Extraindo strings...")
+        strings_out = run_command(f"strings '{bin_path}' | head -n 1000")
         
-        prompt = f"Analise estas strings de um app iOS. Encontre classes relacionadas a mira (aim), jogador (player) ou controle. Liste o que encontrar:\n\n{strings_out}"
+        prompt = f"Você é um engenheiro reverso especialista em iOS. Analise as strings abaixo e liste as classes que parecem controlar jogador, mira (aim) ou física. Ignore strings genéricas:\n\n{strings_out}"
         ai_response = ask_ai(prompt)
         send_message(f"🤖 **Análise do IPA:**\n\n{ai_response}")
 
