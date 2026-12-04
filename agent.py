@@ -122,7 +122,7 @@ def tentar_gerar_dump(extract_dir, file_name):
 
     if not os.path.exists("Il2CppDumper"): os.makedirs("Il2CppDumper")
     
-    cmd_dump = f"dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' -o dump_output"
+    cmd_dump = f"dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' dump_output"
     res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     dump_file = "dump_output/dump.cs"
