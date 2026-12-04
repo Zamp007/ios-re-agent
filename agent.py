@@ -104,6 +104,8 @@ def ask_ai(history):
             
     return "❌ Todas as chaves da API se esgotaram ou deram erro."
 
+# --- FUNÇÕES DE ENGENHARIA REVERSA ---
+
 def tentar_gerar_dump(extract_dir, file_name):
     cmd_meta = f"find {extract_dir} -name 'global-metadata.dat' | head -n 1"
     meta_path = subprocess.run(cmd_meta, shell=True, capture_output=True, text=True).stdout.strip()
@@ -118,29 +120,50 @@ def tentar_gerar_dump(extract_dir, file_name):
         cmd_bin = f"find {extract_dir} -type f -printf '%s %p\n' | sort -rn | head -n 1 | awk '{{print $2}}'"
         bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
 
-    # Cria o diretório de saída e pega o caminho absoluto
     out_dir = os.path.abspath("dump_output")
     if not os.path.exists(out_dir): os.makedirs(out_dir)
 
-    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper (Isso pode levar de 2 a 5 minutos)...")
-
-    # CORREÇÃO: Usando 'yes ""' para nunca travar pedindo tecla, e apontando para a pasta absoluta
+    send_message("⚙️ Jogo Unity detectado! Iniciando Il2CppDumper...")
     cmd_dump = f"yes '' | dotnet Il2CppDumper/Il2CppDumper.dll '{bin_path}' '{meta_path}' '{out_dir}'"
-    
-    # Executa o comando
     subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
     
     dump_file = os.path.join(out_dir, "dump.cs")
-    
-    # Verifica se o arquivo foi gerado
     if os.path.exists(dump_file):
         return dump_file, None
     else:
-        # Tenta listar o que tem na pasta para debug caso falhe
-        files_in_dir = os.listdir(out_dir) if os.path.exists(out_dir) else []
-        return None, f"O Dumper não conseguiu gerar o arquivo dump.cs.\nArquivos na pasta: {files_in_dir}"
+        return None, "O Dumper não conseguiu gerar o arquivo dump.cs."
 
-def processar_arquivo(file_id, file_name):
+def tentar_gerar_appdump(extract_dir, file_name):
+    # Procura o binário executável principal
+    cmd_bin = f"find {extract_dir} -type f -perm /111 -path '*.app/*' | head -n 1"
+    bin_path = subprocess.run(cmd_bin, shell=True, capture_output=True, text=True).stdout.strip()
+    
+    if not bin_path:
+        return None, "Não foi possível encontrar o binário principal do aplicativo."
+
+    send_message("⚙️ App Nativo detectado! Iniciando Class-Dump (extração de headers)...")
+    
+    # Roda o class-dump que foi compilado no agent.yml
+    out_file = os.path.abspath("app_dump.h")
+    cmd_dump = f"./class-dump/class-dump '{bin_path}' > '{out_file}'"
+    res_dump = subprocess.run(cmd_dump, shell=True, capture_output=True, text=True)
+    
+    if os.path.exists(out_file) and os.path.getsize(out_file) > 0:
+        return out_file, None
+    else:
+        return None, f"Falha no Class-Dump. Ele pode estar protegido/criptografado.\nLog: {res_dump.stderr}"
+
+def extrair_strings(extract_dir):
+    send_message("🔤 Extraindo strings de todos os arquivos...")
+    cmd_strings = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
+    strings_out = subprocess.run(cmd_strings, shell=True, capture_output=True, text=True).stdout
+    
+    strings_file = "strings_output.txt"
+    with open(strings_file, "w", encoding="utf-8") as f:
+        f.write(strings_out)
+    return strings_file, None
+
+def processar_arquivo(file_id, file_name, comando=""):
     try:
         url_info = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getFile?file_id={file_id}"
         res = requests.get(url_info).json()
@@ -168,28 +191,64 @@ def processar_arquivo(file_id, file_name):
             except Exception as e:
                 return None, f"❌ Erro ao descompactar: {e}"
             
-            dump_path, dump_error = tentar_gerar_dump(extract_dir, file_name)
+            # Lógica de comandos
+            if comando == "/appdump":
+                app_path, app_error = tentar_gerar_appdump(extract_dir, file_name)
+                if app_path:
+                    send_document(app_path, caption=f"Headers (Class-Dump) gerados para {file_name}")
+                    os.remove(app_path)
+                    os.remove(temp_filename)
+                    shutil.rmtree(extract_dir)
+                    return None, "Arquivo enviado."
+                else:
+                    send_message(f"⚠️ {app_error}\nTentando strings...")
             
-            if dump_path:
-                send_message("✅ Dump.cs gerado com sucesso! Enviando arquivo...")
-                send_document(dump_path, caption=f"Dump gerado para {file_name}")
-                
+            elif comando == "/gamedump":
+                dump_path, dump_error = tentar_gerar_dump(extract_dir, file_name)
+                if dump_path:
+                    send_document(dump_path, caption=f"Dump.cs (Jogo) gerado para {file_name}")
+                    os.remove(dump_path)
+                    os.rmdir("dump_output")
+                    os.remove(temp_filename)
+                    shutil.rmtree(extract_dir)
+                    return None, "Arquivo enviado."
+                else:
+                    send_message(f"⚠️ {dump_error}\nTentando strings...")
+            
+            elif comando == "/ipastring":
+                strings_file, _ = extrair_strings(extract_dir)
+                send_document(strings_file, caption=f"Strings geradas para {file_name}")
+                os.remove(strings_file)
                 os.remove(temp_filename)
                 shutil.rmtree(extract_dir)
-                shutil.rmtree("dump_output")
+                return None, "Arquivo enviado."
                 
-                return None, "Dump enviado." 
-            
-            send_message(f"⚠️ {dump_error}\n\nTentando análise por Strings...")
-            
-            cmd_strings_all = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
-            strings_out = subprocess.run(cmd_strings_all, shell=True, capture_output=True, text=True).stdout
-            
-            os.remove(temp_filename)
-            shutil.rmtree(extract_dir)
-            
-            return strings_out, None
+            else:
+                # Padrão: tenta Game Dump, se falhar tenta App Dump, se falhar tenta Strings
+                dump_path, dump_error = tentar_gerar_dump(extract_dir, file_name)
+                if dump_path:
+                    send_document(dump_path, caption=f"Dump.cs (Jogo) gerado para {file_name}")
+                    os.remove(dump_path)
+                    os.rmdir("dump_output")
+                    os.remove(temp_filename)
+                    shutil.rmtree(extract_dir)
+                    return None, "Arquivo enviado."
                 
+                app_path, app_error = tentar_gerar_appdump(extract_dir, file_name)
+                if app_path:
+                    send_document(app_path, caption=f"Headers (App) gerados para {file_name}")
+                    os.remove(app_path)
+                    os.remove(temp_filename)
+                    shutil.rmtree(extract_dir)
+                    return None, "Arquivo enviado."
+                
+                strings_file, _ = extrair_strings(extract_dir)
+                send_document(strings_file, caption=f"Strings geradas para {file_name}")
+                os.remove(strings_file)
+                os.remove(temp_filename)
+                shutil.rmtree(extract_dir)
+                return None, "Arquivo enviado."
+
         else:
             try:
                 content = file_data.content.decode("utf-8")
@@ -201,18 +260,15 @@ def processar_arquivo(file_id, file_name):
     except Exception as e:
         return None, f"❌ Erro: {e}"
 
-def processar_link(url):
+def processar_link(url, comando=""):
     try:
         send_message("🌐 Link detectado! Iniciando download...")
-        
         session = requests.Session()
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-        
         res = session.get(url, headers=headers, stream=True, timeout=120)
         
         content_type = res.headers.get("Content-Type", "")
         if "text/html" in content_type:
-            send_message("⚠️ Google Drive pediu confirmação. Tentando burlar...")
             html = res.text
             confirm_token = None
             match = re.search(r'confirm=([a-zA-Z0-9_\-]+)', html)
@@ -239,7 +295,6 @@ def processar_link(url):
             return None, "❌ O arquivo baixado é muito pequeno."
             
         send_message("📦 Download concluído! Extraindo...")
-        
         extract_dir = "temp_extracted_link"
         if os.path.exists(extract_dir): shutil.rmtree(extract_dir)
         
@@ -250,33 +305,56 @@ def processar_link(url):
             os.remove(temp_filename)
             return None, f"❌ Erro ao descompactar: {e}"
             
-        dump_path, dump_error = tentar_gerar_dump(extract_dir, "arquivo_do_link.ipa")
+        # Lógica de comandos para link
+        if comando == "/appdump":
+            app_path, app_error = tentar_gerar_appdump(extract_dir, "arquivo_do_link.ipa")
+            if app_path:
+                send_document(app_path, caption="Headers (App) gerados a partir do link")
+                os.remove(app_path)
+                os.remove(temp_filename)
+                shutil.rmtree(extract_dir)
+                return None, "Arquivo enviado."
+            else:
+                send_message(f"⚠️ {app_error}\nTentando strings...")
         
-        if dump_path:
-            send_message("✅ Dump.cs gerado! Enviando arquivo...")
-            send_document(dump_path, caption="Dump gerado a partir do link")
-            
-            os.remove(temp_filename)
-            shutil.rmtree(extract_dir)
-            shutil.rmtree("dump_output")
-            return None, "Dump enviado."
-            
-        send_message(f"⚠️ {dump_error}\n\nTentando análise por Strings...")
-        cmd_strings_all = f"find {extract_dir} -type f -exec strings {{}} \\; | head -n 3000"
-        strings_out = subprocess.run(cmd_strings_all, shell=True, capture_output=True, text=True).stdout
+        elif comando == "/gamedump" or (not comando and ".ipa" in url.lower()):
+            dump_path, dump_error = tentar_gerar_dump(extract_dir, "arquivo_do_link.ipa")
+            if dump_path:
+                send_document(dump_path, caption="Dump.cs (Jogo) gerado a partir do link")
+                os.remove(dump_path)
+                os.rmdir("dump_output")
+                os.remove(temp_filename)
+                shutil.rmtree(extract_dir)
+                return None, "Arquivo enviado."
+            else:
+                send_message(f"⚠️ {dump_error}\nTentando strings...")
         
+        strings_file, _ = extrair_strings(extract_dir)
+        send_document(strings_file, caption="Strings geradas a partir do link")
+        os.remove(strings_file)
         os.remove(temp_filename)
         shutil.rmtree(extract_dir)
-        return strings_out, None
+        return None, "Arquivo enviado."
         
     except Exception as e:
         return None, f"❌ Erro ao baixar do link: {e}"
+
+def configurar_comandos_telegram():
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/setMyCommands"
+    comandos = [
+        {"command": "gamedump", "description": "Gera o dump.cs de um jogo Unity (envie o link ou .ipa)"},
+        {"command": "appdump", "description": "Gera os headers (class-dump) de um app nativo"},
+        {"command": "ipastring", "description": "Busca rápida por strings (envie o link ou .ipa)"},
+        {"command": "sair", "description": "Salva o histórico e desliga o bot"}
+    ]
+    requests.post(url, json={"commands": comandos})
 
 def main():
     global ARQUIVO_PENDENTE
     
     limpar_mensagens_antigas()
-    send_message("🤖 **Bot Iniciado (Nível 3 - Dumper)**\nEnvie um `.ipa` ou link direto.")
+    configurar_comandos_telegram()
+    send_message("🤖 **Bot Iniciado (Nível 3 - Comandos)**\nDigite `/` para ver os comandos disponíveis!")
     
     history = load_history()
     offset = None
@@ -293,19 +371,23 @@ def main():
             offset = update["update_id"] + 1
             message = update.get("message", {})
             user_text = ""
+            comando_detectado = ""
             
             if "text" in message:
                 user_text = message["text"]
                 
-                if "http" in user_text and (".ipa" in user_text or "drive.google" in user_text or "dropbox" in user_text):
-                    send_message("🔗 Processando link...")
-                    conteudo, erro = processar_link(user_text)
+                if user_text.startswith("/"):
+                    comando_detectado = user_text.split(" ")[0]
                     
-                    if erro == "Dump enviado.": continue
+                if "http" in user_text and (".ipa" in user_text or "drive.google" in user_text or "dropbox" in user_text):
+                    send_message(f"🔗 Processando link com comando `{comando_detectado if comando_detectado else 'padrão'}`...")
+                    conteudo, erro = processar_link(user_text, comando_detectado)
+                    
+                    if erro == "Arquivo enviado.": continue
                     if erro: send_message(erro); continue
                     
                     ARQUIVO_PENDENTE = conteudo
-                    send_message("✅ Arquivo do link processado!\n\n**O que você deseja fazer com ele?**")
+                    send_message("✅ Arquivo processado!")
                     continue
                 
                 if ARQUIVO_PENDENTE:
@@ -317,13 +399,16 @@ def main():
                 file_name = message["document"].get("file_name", "arquivo")
                 legenda = message.get("caption", "").strip()
                 
-                send_message(f"📄 Recebi: `{file_name}`")
-                conteudo, erro = processar_arquivo(file_id, file_name)
+                if legenda.startswith("/"):
+                    comando_detectado = legenda.split(" ")[0]
                 
-                if erro == "Dump enviado.": continue
+                send_message(f"📄 Recebi: `{file_name}`")
+                conteudo, erro = processar_arquivo(file_id, file_name, comando_detectado)
+                
+                if erro == "Arquivo enviado.": continue
                 if erro: send_message(erro); continue
                 
-                if legenda:
+                if legenda and not legenda.startswith("/"):
                     user_text = f"Instrução do usuário: {legenda}\n\nConteúdo do arquivo '{file_name}':\n{conteudo}"
                 else:
                     ARQUIVO_PENDENTE = conteudo
@@ -333,17 +418,19 @@ def main():
             else:
                 continue
             
-            if user_text == "/sair":
+            if user_text.startswith("/sair"):
                 send_message("💾 Salvando histórico e encerrando. Até logo!")
                 save_history(history)
                 sys.exit(0)
                 
+            if user_text.startswith("/"):
+                send_message(f"Comando `{user_text}` reconhecido, mas precisamos de um link ou arquivo para executar.")
+                continue
+                
             send_message("🧠 Analisando...")
-            
             history.append({"role": "user", "content": user_text})
             ai_response = ask_ai(history)
             history.append({"role": "assistant", "content": ai_response})
-            
             send_message(ai_response)
             save_history(history)
 
